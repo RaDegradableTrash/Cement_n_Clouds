@@ -292,6 +292,22 @@ Shader "Hidden/Voyage/VolumetricClouds"
             half4 scene = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, input.texcoord);
             // Bilateral upsample: never blend a sky texel across a nearer silhouette.
             float depth = SampleSceneDepth(input.texcoord);
+            // Test the full-resolution camera-to-surface segment before any
+            // low-resolution filtering/history can contaminate a foreground pixel.
+#if UNITY_REVERSED_Z
+            bool hasSurface = depth > .000001;
+            float clipDepth = depth;
+#else
+            bool hasSurface = depth < .999999;
+            float clipDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, depth);
+#endif
+            if (hasSurface)
+            {
+                float surfaceY = ComputeWorldSpacePosition(input.texcoord, clipDepth, UNITY_MATRIX_I_VP).y;
+                float cameraY = GetCameraPositionWS().y;
+                if (max(cameraY, surfaceY) < _CloudHeights.x || min(cameraY, surfaceY) > _CloudHeights.y)
+                    return scene;
+            }
             float eyeDepth = CloudEyeDepth(depth);
             float2 pixel = input.texcoord * _CloudTexelSize.zw - .5;
             float2 basePixel = floor(pixel);

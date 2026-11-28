@@ -50,6 +50,8 @@ namespace Voyage.Tests.Editor
         [Test] public void ForcedRibbonsArePooledAndShadersAreAvailable()
         {
             Create(); Set("force",0f);
+            Assert.That(Call(presentation,"Spawn",Vector3.zero),Is.EqualTo(false));
+            presentation.GetType().GetField("showWindLines").SetValue(presentation,true);
             for(int i=0;i<20;i++) Assert.That(Call(presentation,"Spawn",Vector3.zero),Is.EqualTo(true));
             Assert.That(host.GetComponentsInChildren<LineRenderer>(true).Length,Is.EqualTo(8));
             foreach(string path in new[]{"Assets/Resources/WindLine.shader","Assets/Resources/WindSlope.shader",

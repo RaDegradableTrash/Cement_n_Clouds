@@ -10,6 +10,7 @@ namespace Voyage.Wind
     {
         const int Capacity = 8, Points = 28;
         public const float FieldSize = 512f;
+        public bool showWindLines;
         public RenderTexture SlopeField { get; private set; }
         public int ActiveLineCount { get; private set; }
         readonly Ribbon[] ribbons = new Ribbon[Capacity];
@@ -79,7 +80,7 @@ namespace Voyage.Wind
 
         public bool Spawn(Vector3 center)
         {
-            if (lineMaterial == null) return false;
+            if (!showWindLines || lineMaterial == null) return false;
             int slot = -1;
             for (int i = 0; i < Capacity; i++) if (ribbons[i] == null || !ribbons[i].active) { slot = i; break; }
             // Bounded pool: repeated debug commands replace the oldest ribbon.
@@ -119,7 +120,7 @@ namespace Voyage.Wind
         void LateUpdate()
         {
             UpdateField(Time.deltaTime);
-            if (wind.enabled && wind.force > .01f && wind.speed > .01f && Time.time >= nextLine)
+            if (showWindLines && wind.enabled && wind.force > .01f && wind.speed > .01f && Time.time >= nextLine)
             {
                 SpawnNearPlayer(false);
                 nextLine = Time.time + Random.Range(2f, 5f);
@@ -129,7 +130,7 @@ namespace Voyage.Wind
             {
                 if (ribbon == null || !ribbon.active) continue;
                 ribbon.age += Time.deltaTime;
-                if (ribbon.age >= ribbon.lifetime) { ribbon.active = false; ribbon.renderer.enabled = false; continue; }
+                if (!showWindLines || ribbon.age >= ribbon.lifetime) { ribbon.active = false; ribbon.renderer.enabled = false; continue; }
                 ribbon.travel += Time.deltaTime * Mathf.Max(2f, wind.GrassWindVector.z * 5f);
                 Draw(ribbon, ribbon.age);
                 ActiveLineCount++;

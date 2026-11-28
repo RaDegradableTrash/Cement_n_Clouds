@@ -101,7 +101,7 @@ namespace Voyage.Tests.Editor
             Assert.That(Value<bool>("LeftPlanted") && Value<bool>("RightPlanted"), Is.True);
         }
 
-        [Test] public void PlantedFootStaysOnLedgeUntilItActuallyLifts()
+        [Test] public void SteppingOffLedgeReleasesStandingContacts()
         {
             float footZ=(left.position.z+right.position.z)*.5f-root.transform.position.z;
             Floor(new Vector3(0, -.5f, footZ), new Vector3(4, 1, .14f));
@@ -110,8 +110,8 @@ namespace Voyage.Tests.Editor
             Vector3 planted = left.position;
             character.transform.position += Vector3.forward * .13f;
             Frame();
-            Assert.That(Value<bool>("LeftPlanted"), Is.True);
-            Assert.That(Vector3.Distance(planted, left.position), Is.LessThan(.025f));
+            Assert.That(Value<bool>("LeftPlanted") || Value<bool>("RightPlanted"), Is.False);
+            Assert.That(left.position.z - planted.z, Is.GreaterThan(.1f));
         }
 
         [Test] public void AirborneAndTeleportReleaseContactsAndCorrectionsDoNotAccumulate()
@@ -145,43 +145,31 @@ namespace Voyage.Tests.Editor
             Assert.That(Value<bool>("LeftPlanted") || Value<bool>("RightPlanted"), Is.False);
         }
 
-        [Test] public void MovingGaitsAlternateSupportAndKeepPlantedFootStable()
+        [Test] public void WalkingAndRunningPreserveAnimatedFeetAndCanReturnToStanding()
         {
-            Floor(new Vector3(0, -.5f, 30), new Vector3(10, 1, 80));
-            var report = new System.Text.StringBuilder();
-            foreach (string name in new[] { "VOY_Walk", "VOY_Run" })
+            Floor(new Vector3(0, -.5f, 15), new Vector3(10, 1, 40));
+            foreach (string gait in new[] { "Walk", "Run" })
             {
-                var clip = AssetDatabase.LoadAllAssetsAtPath("Assets/VoyageLullaby/VoyageLullaby.fbx").OfType<AnimationClip>().Single(c => c.name == name);
-                Call("RestoreAnimationPose"); character.transform.localPosition = Vector3.zero; Call("ResetContacts");
-                float speed = name == "VOY_Walk" ? 4.5f : 8;
-                float rate = Mathf.Clamp(speed / (name == "VOY_Walk" ? 2.9f : 5.2f), .65f, 2.2f);
-                int leftContacts = 0, rightContacts = 0, lockedFrames = 0;
-                bool wasLeft = false, wasRight = false;
-                Vector3 previousLeft = left.position, previousRight = right.position;
-                float maxSlip = 0, minHeight = 100, maxHeight = -100;
-                for (int i = 0; i < 240; i++)
+                var clip = animator.runtimeAnimatorController.animationClips.First(c => c.name == gait || c.name == "VOY_" + gait);
+                Call("RestoreAnimationPose");
+                character.transform.localPosition = Vector3.zero;
+                Call("ResetContacts");
+                for (int i = 0; i < 20; i++) Frame();
+                float speed = gait == "Walk" ? 4.5f : 8f;
+                for (int i = 0; i < 60; i++)
                 {
                     Call("RestoreAnimationPose");
                     character.transform.position += Vector3.forward * (speed / 60);
-                    clip.SampleAnimation(animator.gameObject, i / 60f * rate % clip.length);
-                    float height = left.position.y - character.transform.position.y;
-                    minHeight = Mathf.Min(minHeight, height); maxHeight = Mathf.Max(maxHeight, height);
+                    clip.SampleAnimation(animator.gameObject, i * clip.length / 60);
+                    Vector3 animatedLeft = left.position, animatedRight = right.position;
                     Call("Evaluate", 1f / 60, true, -2f);
-                    bool plantedLeft = Value<bool>("LeftPlanted"), plantedRight = Value<bool>("RightPlanted");
-                    if (plantedLeft && !wasLeft) leftContacts++;
-                    if (plantedRight && !wasRight) rightContacts++;
-                    if (plantedLeft && wasLeft) { maxSlip = Mathf.Max(maxSlip, Vector3.Distance(previousLeft, left.position)); lockedFrames++; }
-                    if (plantedRight && wasRight) { maxSlip = Mathf.Max(maxSlip, Vector3.Distance(previousRight, right.position)); lockedFrames++; }
-                    previousLeft = left.position; previousRight = right.position; wasLeft = plantedLeft; wasRight = plantedRight;
+                    Assert.That(Value<bool>("LeftPlanted") || Value<bool>("RightPlanted"), Is.False);
+                    Assert.That(Vector3.Distance(left.position, animatedLeft), Is.LessThan(.0001f));
+                    Assert.That(Vector3.Distance(right.position, animatedRight), Is.LessThan(.0001f));
                 }
-                report.AppendLine($"{name}: duration={clip.length:F3}, height={minHeight:F3}..{maxHeight:F3}, contacts={leftContacts}/{rightContacts}, supportFrames={lockedFrames}, slip={maxSlip:F4}");
-                System.IO.Directory.CreateDirectory("Logs"); System.IO.File.WriteAllText("Logs/GroundingGaits.txt", report.ToString());
-                Assert.That(leftContacts, Is.GreaterThan(2), name + " left foot must repeatedly land");
-                Assert.That(rightContacts, Is.GreaterThan(2), name + " right foot must repeatedly land");
-                Assert.That(lockedFrames, Is.GreaterThan(20), name + " must have sustained support");
-                Assert.That(maxSlip, Is.LessThan(.035f), name + " support foot slip per frame");
+                for (int i = 0; i < 30; i++) Frame();
+                Assert.That(Value<bool>("LeftPlanted") && Value<bool>("RightPlanted"), Is.True);
             }
         }
     }
 }
-

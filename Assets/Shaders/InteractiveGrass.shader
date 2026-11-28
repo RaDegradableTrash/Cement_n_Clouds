@@ -49,6 +49,7 @@ Shader "Voyage/Grass/InteractiveLit"
             #pragma instancing_options procedural:ConfigureProcedural
             #pragma multi_compile_fog
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
+            #pragma multi_compile _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma target 3.5
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
@@ -124,7 +125,6 @@ Shader "Voyage/Grass/InteractiveLit"
                 float farBlend : TEXCOORD4;
                 float bendAmount : TEXCOORD5;
                 float directBendAmount : TEXCOORD6;
-                float4 shadowCoord : TEXCOORD7;
                 half fogFactor : TEXCOORD8;
                 float densityFade : TEXCOORD9;
                 float bruiseAmount : TEXCOORD10;
@@ -172,17 +172,14 @@ Shader "Voyage/Grass/InteractiveLit"
 
             float DistantDitherThreshold(float2 pixelPosition)
             {
-                int2 cell = (int2)floor(pixelPosition) & 3;
-                int index = cell.x + cell.y * 4;
+                uint2 cell = (uint2)floor(pixelPosition) & 3u;
                 // 4x4 Bayer matrix, normalized to the center of each step.
                 const float4 row0 = float4(0.03125, 0.53125, 0.15625, 0.65625);
                 const float4 row1 = float4(0.78125, 0.28125, 0.90625, 0.40625);
                 const float4 row2 = float4(0.21875, 0.71875, 0.09375, 0.59375);
                 const float4 row3 = float4(0.96875, 0.46875, 0.84375, 0.34375);
-                if (index < 4) return row0[index];
-                if (index < 8) return row1[index - 4];
-                if (index < 12) return row2[index - 8];
-                return row3[index - 12];
+                float4 row = cell.y == 0u ? row0 : cell.y == 1u ? row1 : cell.y == 2u ? row2 : row3;
+                return row[cell.x];
             }
 
             Varyings vert(Attributes input)
@@ -266,7 +263,6 @@ Shader "Voyage/Grass/InteractiveLit"
                 positionWS.y = clamp(positionWS.y, minBladeY, maxBladeY);
 
                 output.positionWS = positionWS;
-                output.shadowCoord = TransformWorldToShadowCoord(positionWS);
                 output.positionCS = TransformWorldToHClip(positionWS);
                 output.fogFactor = ComputeFogFactor(output.positionCS.z);
                 float3 normalOS = dot(input.normalOS, input.normalOS) > 0.01 ? input.normalOS : float3(0, 1, 0);
@@ -309,9 +305,8 @@ Shader "Voyage/Grass/InteractiveLit"
                     fade = 1.0;
                 }
 
-                // Grass deliberately does not receive or cast realtime
-                // shadows. Match the surrounding day/night environment with
-                // a smooth global colour and brightness adjustment instead.
+                // Keep the authored palette, but receive object shadows at
+                // the deformed blade position rather than lighting over them.
                 half3 environmentColor = max(_VoyageGrassEnvironmentColor.rgb, half3(0.35h, 0.35h, 0.35h));
                 half environmentLight = max(_VoyageGrassEnvironmentLight, 0.35h);
                 float macro = frac(sin(dot(floor(input.positionWS.xz * max(_MacroScale, 0.001)), float2(12.9898, 78.233))) * 43758.5453);
@@ -326,6 +321,8 @@ Shader "Voyage/Grass/InteractiveLit"
                 randomVariation = lerp(randomVariation, 1.0h, input.farBlend * 0.82h);
                 grassColor *= macro * randomVariation;
                 half3 color = grassColor * environmentColor * environmentLight;
+                Light keyLight = GetMainLight(TransformWorldToShadowCoord(input.positionWS));
+                color *= lerp(_ShadowColor.rgb, half3(1,1,1), keyLight.shadowAttenuation);
                 // Pressed areas gradually pick up a muted earth/brown tint,
                 // driven by the same near and distant pressure maps as bending.
                 half grassLuminance = dot(color, half3(0.299h, 0.587h, 0.114h));

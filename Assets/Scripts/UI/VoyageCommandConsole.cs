@@ -123,6 +123,11 @@ public sealed class VoyageCommandConsole : MonoBehaviour
         {
             var wind = Voyage.Wind.WindSystem.Instance;
             var presentation = wind != null ? wind.GetComponent<Voyage.Wind.WindPresentation>() : null;
+            if (presentation != null && !presentation.showWindLines)
+            {
+                result = "Wind lines are disabled.";
+                return false;
+            }
             bool spawned = presentation != null && presentation.SpawnNearPlayer(true);
             result = spawned ? "Wind line spawned near the player." : "Wait for the vehicle, camera and wind system to finish loading.";
             return spawned;

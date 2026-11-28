@@ -130,9 +130,6 @@ namespace Voyage.TerrainSystem
             meshFilter = child.AddComponent<MeshFilter>();
             meshRenderer = child.AddComponent<MeshRenderer>();
             meshRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            // Grass uses the same main-light shadow lookup as the terrain.
-            // Keep casting disabled for the dense GPU path, but allow the
-            // fallback mesh renderer to receive mountain and terrain shadows.
             meshRenderer.receiveShadows = true;
             Material sourceMaterial = material != null ? material : prototype != null ? prototype.material : null;
             runtimeMaterial = sourceMaterial != null ? new Material(sourceMaterial) : CreateDefaultMaterial();
@@ -297,7 +294,7 @@ namespace Voyage.TerrainSystem
         void DrawBatch(Mesh drawMesh, Camera targetCamera, int count)
         {
             Graphics.DrawMeshInstanced(drawMesh, 0, runtimeMaterial, instanceBatch, count, instanceProperties,
-                UnityEngine.Rendering.ShadowCastingMode.Off, true, gameObject.layer, targetCamera, UnityEngine.Rendering.LightProbeUsage.BlendProbes);
+                UnityEngine.Rendering.ShadowCastingMode.Off, false, gameObject.layer, targetCamera, UnityEngine.Rendering.LightProbeUsage.BlendProbes);
         }
 
         // Keep these equations in sync with Shaders/GrassDistance.hlsl.

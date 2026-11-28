@@ -25,6 +25,7 @@ public class FollowCamera : MonoBehaviour
     [Header("On-foot overhead view")]
     public float onFootPitch = 68f;
     public float onFootFocusHeight = 1.76f;
+    Transform cameraFocus;
     bool dismountView;
     float dismountYaw;
     public void SetDismountView(bool active, float facingYaw = 0)
@@ -77,6 +78,7 @@ public class FollowCamera : MonoBehaviour
     bool hadFocus = true;
     float shakeTime;
     float shakeStrength;
+    float shakeDuration;
     float currentYaw;
     float currentPitch;
     float desiredYaw;
@@ -116,6 +118,7 @@ public class FollowCamera : MonoBehaviour
 
     public void SetOnFoot(bool value)
     {
+        if (onFoot != value) ClearShake();
         onFoot = value;
         ResetOrbitIfNeeded();
         UpdateCursorState();
@@ -123,7 +126,9 @@ public class FollowCamera : MonoBehaviour
 
     public void SetTarget(Transform value)
     {
+        if (target != value) ClearShake();
         target = value;
+        cameraFocus = target != null ? target.Find("CameraFocus") : null;
         vehicleTarget = target != null && (target.GetComponent<ReferenceVehicleRuntimeBinder>() != null
             || target.GetComponent<CarControl>() != null
             || target.GetComponent<PlayerCar>() != null);
@@ -135,7 +140,12 @@ public class FollowCamera : MonoBehaviour
             // several render frames, which appears as camera judder.
             Rigidbody targetBody = target.GetComponent<Rigidbody>();
             if (targetBody != null)
+            {
                 targetBody.interpolation = RigidbodyInterpolation.Interpolate;
+                var impacts = target.GetComponent<VehicleCameraImpact>();
+                if (impacts == null) impacts = target.gameObject.AddComponent<VehicleCameraImpact>();
+                impacts.cameraFollow = this;
+            }
 
             // RV1.0 is the original ~11.5m chassis; the old Voyage framing
             // was tuned for the small replacement car and clipped the RV roof.
@@ -172,8 +182,21 @@ public class FollowCamera : MonoBehaviour
 
     public void Shake(float strength)
     {
-        shakeTime = Mathf.Max(shakeTime, 0.16f);
-        shakeStrength = Mathf.Max(shakeStrength, strength);
+        if (strength <= 0f) return;
+        shakeStrength = Mathf.Max(shakeStrength, Mathf.Clamp(strength, 0f, .45f));
+        shakeDuration = Mathf.Lerp(.2f, .55f, shakeStrength / .45f);
+        shakeTime = shakeDuration;
+    }
+
+    void ClearShake()
+    {
+        shakeTime = shakeStrength = shakeDuration = 0f;
+    }
+
+    public void VehicleImpact(Transform source, float deltaSpeed)
+    {
+        if (!onFoot && source == target)
+            Shake(VehicleCameraImpact.Amplitude(deltaSpeed));
     }
 
     void Awake()
@@ -219,7 +242,8 @@ public class FollowCamera : MonoBehaviour
 
     bool LookActive()
     {
-        return hadFocus && Time.timeScale > 0.001f && target != null && !Voyage.Dialogue.CoBluesDialogue.UsesPointer;
+        return hadFocus && Time.timeScale > 0.001f && target != null && !Voyage.Dialogue.CoBluesDialogue.UsesPointer
+            && !Voyage.Lighting.VoyageLookController.UsesPointer;
     }
 
     void UpdateCursorState()
@@ -320,7 +344,9 @@ public class FollowCamera : MonoBehaviour
         }
         else
         {
-            rawPivot = target.position + Vector3.up * (onFoot ? onFootFocusHeight : (hoodView ? 0.85f : targetHeight));
+            rawPivot = onFoot
+                ? (cameraFocus != null ? cameraFocus.position : target.TransformPoint(0f, onFootFocusHeight, .6f))
+                : target.position + Vector3.up * (hoodView ? .85f : targetHeight);
             rawCameraPivot = rawPivot;
         }
         if (!pivotInitialized)
@@ -333,10 +359,10 @@ public class FollowCamera : MonoBehaviour
         // position for both the camera orbit and its look direction. A simple
         // exponential filter avoids SmoothDamp overshoot when a WheelCollider
         // corrects its contact at a streamed tile seam.
-        float pivotFollowSpeed = onFoot ? 24f : (vehicleTarget ? Mathf.Max(0.01f, vehiclePivotFollowSpeed) : 6f);
+        float pivotFollowSpeed = vehicleTarget ? Mathf.Max(0.01f, vehiclePivotFollowSpeed) : 6f;
         float pivotBlend = 1f - Mathf.Exp(-pivotFollowSpeed * Time.unscaledDeltaTime);
-        Vector3 pivot = Vector3.Lerp(smoothedPivot, rawPivot, pivotBlend);
-        Vector3 cameraPivot = Vector3.Lerp(smoothedCameraPivot, rawCameraPivot, pivotBlend);
+        Vector3 pivot = onFoot ? rawPivot : Vector3.Lerp(smoothedPivot, rawPivot, pivotBlend);
+        Vector3 cameraPivot = onFoot ? pivot : Vector3.Lerp(smoothedCameraPivot, rawCameraPivot, pivotBlend);
         smoothedPivot = pivot;
         smoothedCameraPivot = cameraPivot;
         float actualDistance = (onFoot ? distance : (hoodView ? 1.8f : distance)) * zoom;
@@ -368,22 +394,25 @@ public class FollowCamera : MonoBehaviour
 
         Quaternion lookRotation = Quaternion.LookRotation(pivot - transform.position, Vector3.up);
         float rotationBlend = 1f - Mathf.Exp(-rotationDamping * Time.unscaledDeltaTime);
-        transform.rotation = Quaternion.Slerp(transform.rotation, lookRotation, rotationBlend);
+        transform.rotation = onFoot ? Quaternion.LookRotation(pivot - transform.position, target.up)
+            : Quaternion.Slerp(transform.rotation, lookRotation, rotationBlend);
 
         if (shakeTime > 0f)
         {
-            float fade = Mathf.Clamp01(shakeTime / 0.16f);
-            transform.position += new Vector3(Random.Range(-1f, 1f), Random.Range(-0.7f, 0.7f), Random.Range(-1f, 1f)) * shakeStrength * fade;
-            shakeTime -= Time.unscaledDeltaTime;
-            shakeStrength = Mathf.MoveTowards(shakeStrength, 0f, Time.unscaledDeltaTime * 1.8f);
+            float elapsed = shakeDuration - shakeTime;
+            float fade = Mathf.Pow(Mathf.Clamp01(shakeTime / shakeDuration), 2f);
+            Vector3 oscillation = new Vector3(Mathf.Sin(elapsed * 52f), Mathf.Sin(elapsed * 67f), Mathf.Sin(elapsed * 43f) * .35f);
+            transform.position += transform.rotation * oscillation * shakeStrength * fade;
+            shakeTime = Mathf.Max(0f, shakeTime - Time.deltaTime);
+            if (shakeTime == 0f) shakeStrength = 0f;
         }
 
         // Follow smoothing and camera shake happen after the first orbit cast.
         // Re-check the final pose so neither can leave the camera inside terrain.
         Vector3 beforeCollisionCorrection = transform.position;
         transform.position = ResolveCollision(cameraPivot, transform.position, false);
-        if ((transform.position - beforeCollisionCorrection).sqrMagnitude > 0.000001f)
-            transform.rotation = Quaternion.LookRotation(pivot - transform.position, Vector3.up);
+        if (onFoot || (transform.position - beforeCollisionCorrection).sqrMagnitude > 0.000001f)
+            transform.rotation = Quaternion.LookRotation(pivot - transform.position, onFoot ? target.up : Vector3.up);
 
         if (cameraComponent != null)
         {

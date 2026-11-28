@@ -28,7 +28,7 @@ Shader "GrassFlow/Voyage/Grass"
         CBUFFER_END
         TEXTURE2D(_Surface); SAMPLER(sampler_Surface);
         TEXTURE2D(_PaintDensity); SAMPLER(sampler_PaintDensity);
-         #include "Assets/Shaders/VoyageMeadowLighting.hlsl"
+        #include "Assets/Shaders/VoyageMeadowLighting.hlsl"
 
         TEXTURE2D(_VoyageGrassInteraction); SAMPLER(sampler_VoyageGrassInteraction);
         TEXTURE2D(_VoyageGrassPermanentInteraction); SAMPLER(sampler_VoyageGrassPermanentInteraction);
@@ -128,17 +128,25 @@ Shader "GrassFlow/Voyage/Grass"
             float t = input.gradient.x;
             float3 rootColor = _MeadowStyle>.5 ? VoyageGroundAlbedo(input.rootWS) : _RootColor.rgb;
             float blend = smoothstep(.16,.85,t);
-            float3 leaf = lerp(rootColor,_MeadowStyle>.5 ? _MeadowLeafData.rgb : _MidColor.rgb,blend);
-            leaf = lerp(leaf,_MeadowStyle>.5 ? _MeadowTipData.rgb : _TipColor.rgb,smoothstep(.65,1,t)*.55);
+            float3 middleColor = _MeadowStyle>.5 ? _MeadowLeafData.rgb : _MidColor.rgb;
+            float3 tipColor = _MeadowStyle>.5 ? _MeadowTipData.rgb : _TipColor.rgb;
+            if(_MeadowStyle>.5)
+            {
+                middleColor=lerp(middleColor,rootColor*float3(1.12,1.15,1.07),.82*_VoyageLookShape.w);
+                tipColor=lerp(tipColor,rootColor*float3(1.30,1.27,1.16),.80*_VoyageLookShape.w);
+            }
+            float3 leaf = lerp(rootColor,middleColor,blend);
+            leaf = lerp(leaf,tipColor,smoothstep(.65,1,t)*.55);
             // Two planar faces form a visible folded blade, with no shiny plastic highlight.
             leaf *= lerp(float3(1,1,1),lerp(.85,1.08,input.gradient.y)*input.tint,blend);
             float3 normal = normalize(input.groundNormal);
             // The lower blade uses the same position and normal as the ground,
-            // including shadows. No separate root AO, tint or up-facing lighting.
+            // while receiving terrain and object shadows.
             leaf = VoyageSurfaceLight(leaf,lerp(input.rootWS,input.positionWS,blend),normal);
             return half4(MixFog(leaf,input.fog),1);
         }
         half4 depthFrag(Varyings input) : SV_Target { return 0; }
+        half4 normalFrag(Varyings input) : SV_Target { return half4(normalize(input.groundNormal),0); }
         ENDHLSL
         Pass
         {
@@ -152,8 +160,21 @@ Shader "GrassFlow/Voyage/Grass"
             #pragma instancing_options procedural:setup
             #pragma multi_compile_fog
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile _ _SHADOWS_SOFT
+            #pragma multi_compile _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "DepthNormals"
+            Tags { "LightMode"="DepthNormals" }
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment normalFrag
+            #pragma multi_compile_instancing
+            #pragma instancing_options procedural:setup
             ENDHLSL
         }
         Pass

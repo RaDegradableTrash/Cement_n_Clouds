@@ -429,6 +429,25 @@ namespace Voyage.TerrainSystem
             // terrain silhouette black in URP.
             if (materials == null || materials.Length == 0)
                 materials = new Material[1];
+#if UNITY_EDITOR
+            if (!Application.isPlaying)
+            {
+                // Scene previews must retain asset references across saving and domain reloads.
+                // A runtime-only material is not serialized into the scene asset.
+                Material fallback = UnityEditor.AssetDatabase.LoadAssetAtPath<Material>(
+                    "Assets/TerrainSystem/Source/TerrainFallbackMaterial.mat");
+                bool repaired = false;
+                for (int i = 0; i < materials.Length; i++)
+                {
+                    if (materials[i] != null && UnityEditor.EditorUtility.IsPersistent(materials[i])) continue;
+                    if (fallback == null) continue;
+                    materials[i] = fallback;
+                    repaired = true;
+                }
+                if (repaired) renderer.sharedMaterials = materials;
+                return;
+            }
+#endif
             if (grasslandFallbackMaterial == null)
             {
                 Shader shader = Shader.Find("Voyage/Terrain/Stylized");

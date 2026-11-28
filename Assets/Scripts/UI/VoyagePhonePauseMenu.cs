@@ -10,11 +10,8 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
 {
     const string PhoneResourcePath = "PhonePause/TerminalPhone";
     const float PhoneScale = 0.84f;
-    const float MainScreenMaxYaw = 14f;
-    const float OutsideScreenMaxYaw = 100f;
-    const float MainScreenMaxPitch = 3.5f;
-    const float OutsideScreenMaxPitch = 14f;
-    const float PhoneRotationSmoothTime = 0.18f;
+    const float HoverTilt = 12f;
+    const float PhoneRotationSmoothTime = .12f;
     const float PhoneEntryDuration = 0.95f;
     const float PauseDimAlpha = 0.58f;
     static readonly Color ScreenColor = Hex("080C11");
@@ -63,7 +60,9 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
     float phoneYawVelocity;
     float phonePitch;
     float phonePitchVelocity;
-    float tiltInfluence;
+    Bounds restingPhoneBounds;
+    readonly List<Material> metalSurfaces = new List<Material>();
+    static readonly int HoverLight = Shader.PropertyToID("_HoverLight");
     bool mainScreenUiAttached;
     bool statusUiAttached;
     bool visible;
@@ -157,7 +156,7 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
         phoneYawVelocity = 0f;
         phonePitch = 0f;
         phonePitchVelocity = 0f;
-        tiltInfluence = IsPointerOverMainScreen() ? 0f : 1f;
+        foreach (Material surface in metalSurfaces) surface.SetVector(HoverLight, Vector4.zero);
         entrancePlaying = true;
         if (dimOverlay != null) dimOverlay.color = new Color(0f, 0f, 0f, 0f);
         ApplyPhonePose(phoneYaw);
@@ -235,6 +234,18 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
             ApplyPhonePose(0f);
         }
 
+        // Measure the neutral pose once so tilting the shell cannot move its hover boundary.
+        restingPhoneBounds = new Bounds(phoneTargetCenter, Vector3.zero);
+        foreach (var mesh in phoneInstance.GetComponentsInChildren<MeshFilter>())
+        {
+            Bounds bounds = mesh.sharedMesh.bounds;
+            for (int i = 0; i < 8; i++)
+            {
+                var signs = new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1);
+                var corner = mesh.transform.TransformPoint(bounds.center + Vector3.Scale(signs, bounds.extents));
+                restingPhoneBounds.Encapsulate(phoneCamera.transform.InverseTransformPoint(corner));
+            }
+        }
         ConfigureHardwareButtons();
         AttachScreenUiToPhonePlanes();
         ApplyMaterials(phoneInstance);
@@ -345,35 +356,25 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
     void UpdatePhoneRotation()
     {
         if (phoneInstance == null || phoneCamera == null || entrancePlaying) return;
-        float targetInfluence = IsPointerOverMainScreen() ? 0f : 1f;
-        tiltInfluence = Mathf.MoveTowards(tiltInfluence, targetInfluence, Time.unscaledDeltaTime * 9f);
-        float mouseX = Mathf.Clamp((Input.mousePosition.x / Mathf.Max(1f, Screen.width) - 0.5f) * 2f, -1f, 1f);
-        float exponent = Mathf.Lerp(1.15f, 0.65f, tiltInfluence);
-        float response = Mathf.Sign(mouseX) * Mathf.Pow(Mathf.Abs(mouseX), exponent);
-        float maxYaw = Mathf.Lerp(MainScreenMaxYaw, OutsideScreenMaxYaw, tiltInfluence);
-        float targetYaw = response * maxYaw;
-        float mouseY = Mathf.Clamp((Input.mousePosition.y / Mathf.Max(1f, Screen.height) - 0.5f) * 2f, -1f, 1f);
-        float verticalResponse = Mathf.Sign(mouseY) * Mathf.Pow(Mathf.Abs(mouseY), exponent);
-        float maxPitch = Mathf.Lerp(MainScreenMaxPitch, OutsideScreenMaxPitch, tiltInfluence);
-        float targetPitch = -verticalResponse * maxPitch;
-        float yawSpeed = VariableTurnSpeed(phoneYaw, targetYaw, OutsideScreenMaxYaw);
-        float pitchSpeed = VariableTurnSpeed(phonePitch, targetPitch, OutsideScreenMaxPitch);
-        phoneYaw = Mathf.SmoothDampAngle(phoneYaw, targetYaw, ref phoneYawVelocity, PhoneRotationSmoothTime, yawSpeed, Time.unscaledDeltaTime);
-        phonePitch = Mathf.SmoothDampAngle(phonePitch, targetPitch, ref phonePitchVelocity, PhoneRotationSmoothTime, pitchSpeed, Time.unscaledDeltaTime);
+        Vector3 low = restingPhoneBounds.min, high = restingPhoneBounds.max;
+        high.z = low.z;
+        Vector2 min = phoneCamera.WorldToScreenPoint(phoneCamera.transform.TransformPoint(low));
+        Vector2 max = phoneCamera.WorldToScreenPoint(phoneCamera.transform.TransformPoint(high));
+        Rect hitArea = Rect.MinMaxRect(min.x, min.y, max.x, max.y);
+        Vector2 pointer = Input.mousePosition;
+        bool hovered = Application.isFocused && hitArea.Contains(pointer);
+        Vector2 offset = hovered ? (pointer - hitArea.center) * 2f / hitArea.size : Vector2.zero;
+        float dt = Time.unscaledDeltaTime;
+        phoneYaw = Mathf.SmoothDampAngle(phoneYaw, offset.x * HoverTilt, ref phoneYawVelocity, PhoneRotationSmoothTime, Mathf.Infinity, dt);
+        phonePitch = Mathf.SmoothDampAngle(phonePitch, -offset.y * HoverTilt, ref phonePitchVelocity, PhoneRotationSmoothTime, Mathf.Infinity, dt);
         ApplyPhonePose(phoneYaw, phonePitch);
-    }
-
-    float VariableTurnSpeed(float current, float target, float maxAngle)
-    {
-        float distance = Mathf.Abs(Mathf.DeltaAngle(current, target));
-        return Mathf.Lerp(24f, 420f, Mathf.Clamp01(distance / Mathf.Max(1f, maxAngle)));
-    }
-
-    bool IsPointerOverMainScreen()
-    {
-        if (mainScreenRect == null) return false;
-        Camera eventCamera = mainScreenUiAttached ? phoneCamera : null;
-        return RectTransformUtility.RectangleContainsScreenPoint(mainScreenRect, Input.mousePosition, eventCamera);
+        Vector3 uv = phoneCamera.ScreenToViewportPoint(pointer);
+        foreach (Material surface in metalSurfaces)
+        {
+            Vector4 light = surface.GetVector(HoverLight);
+            float strength = Mathf.MoveTowards(light.z, hovered ? 1f : 0f, dt * 8f);
+            surface.SetVector(HoverLight, new Vector4(hovered ? uv.x : light.x, hovered ? uv.y : light.y, strength, phoneCamera.aspect));
+        }
     }
 
     void ApplyPhonePose(float yaw, float pitch = 0f, Vector3 positionOffset = default(Vector3), float roll = 0f)
@@ -586,6 +587,7 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
 
     void ApplyMaterials(GameObject model)
     {
+        var metalShader = Resources.Load<Shader>("PhonePause/BrushedMetal");
         foreach (Renderer renderer in model.GetComponentsInChildren<Renderer>(true))
         {
             string objectName = renderer.gameObject.name;
@@ -595,17 +597,17 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
             else if (objectName == "Plane")
                 material = MakeRuntimeMaterial("Phone | OLED black", new Color(0.018f, 0.024f, 0.031f, 1f), 0.12f, 0.8f, false, true);
             else if (objectName == "Cube.004" || objectName == "Cube.006")
-                material = MakeRuntimeMaterial("Phone | Signal coral", Coral, 0.45f, 0.6f, false, false);
+                material = MakeRuntimeMaterial("Phone | Signal coral", Coral, 0.45f, 0.6f, false, false, metalShader);
             else if (objectName == "Cube.005")
-                material = MakeRuntimeMaterial("Phone | Sea glass", Sea, 0.42f, 0.64f, false, false);
+                material = MakeRuntimeMaterial("Phone | Sea glass", Sea, 0.42f, 0.64f, false, false, metalShader);
             else if (objectName == "Cube.001")
-                material = MakeRuntimeMaterial("Phone | Brushed alloy", Hex("344D56"), 0.78f, 0.72f, false, false);
+                material = MakeRuntimeMaterial("Phone | Brushed alloy", Hex("344D56"), 0.78f, 0.72f, false, false, metalShader);
             else if (objectName == "Cube.002")
-                material = MakeRuntimeMaterial("Phone | Graphite ceramic", Hex("111A21"), 0.4f, 0.73f, false, false);
+                material = MakeRuntimeMaterial("Phone | Graphite alloy", Hex("111A21"), 0.4f, 0.73f, false, false, metalShader);
             else if (objectName == "Cube.003")
-                material = MakeRuntimeMaterial("Phone | Slate polymer", Hex("243740"), 0.18f, 0.48f, false, false);
+                material = MakeRuntimeMaterial("Phone | Satin aluminium", Hex("243740"), 0.18f, 0.48f, false, false, metalShader);
             else
-                material = MakeRuntimeMaterial("Phone | Deep sea titanium", Hex("182833"), 0.62f, 0.62f, false, false);
+                material = MakeRuntimeMaterial("Phone | Deep sea titanium", Hex("182833"), 0.62f, 0.62f, false, false, metalShader);
 
             Material[] assigned = new Material[Mathf.Max(1, renderer.sharedMaterials.Length)];
             for (int i = 0; i < assigned.Length; i++) assigned[i] = material;
@@ -613,9 +615,9 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
         }
     }
 
-    Material MakeRuntimeMaterial(string name, Color color, float metallic, float smoothness, bool transparent, bool emissive)
+    Material MakeRuntimeMaterial(string name, Color color, float metallic, float smoothness, bool transparent, bool emissive, Shader shellShader = null)
     {
-        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        Shader shader = shellShader != null ? shellShader : Shader.Find("Universal Render Pipeline/Lit");
         if (shader == null) shader = Shader.Find("Standard");
         Material material = new Material(shader) { name = name };
         if (material.HasProperty("_BaseColor")) material.SetColor("_BaseColor", color);
@@ -639,6 +641,7 @@ public sealed class VoyagePhonePauseMenu : MonoBehaviour
             material.SetShaderPassEnabled("DepthOnly", false);
             material.SetShaderPassEnabled("DepthNormals", false);
         }
+        if (shellShader != null) metalSurfaces.Add(material);
         runtimeMaterials.Add(material);
         return material;
     }

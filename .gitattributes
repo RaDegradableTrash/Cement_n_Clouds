@@ -1,0 +1,2 @@
+Assets/PlayerCharacter/PlayerCharacter.fbx filter=lfs diff=lfs merge=lfs -text
+Assets/Characters/Player/PlayerCharacter.fbx filter=lfs diff=lfs merge=lfs -text

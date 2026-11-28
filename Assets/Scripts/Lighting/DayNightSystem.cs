@@ -64,6 +64,7 @@ namespace Voyage.Lighting
         private readonly System.Collections.Generic.List<Light> disabledDirectionalLights = new System.Collections.Generic.List<Light>();
         static readonly int GrassEnvironmentColorId = Shader.PropertyToID("_VoyageGrassEnvironmentColor");
         static readonly int GrassEnvironmentLightId = Shader.PropertyToID("_VoyageGrassEnvironmentLight");
+        static readonly int NightBlendId = Shader.PropertyToID("_VoyageNightBlend");
         static readonly int SkySunDirectionId = Shader.PropertyToID("_SunDirection");
         static readonly int SkyMoonDirectionId = Shader.PropertyToID("_MoonDirection");
 
@@ -80,7 +81,11 @@ namespace Voyage.Lighting
 
         void OnDisable()
         {
-            if (Instance == this) Instance = null;
+            if (Instance == this)
+            {
+                Shader.SetGlobalFloat(NightBlendId, 0f);
+                Instance = null;
+            }
             if (RenderSettings.skybox == runtimeSkybox) RenderSettings.skybox = previousSkybox;
             if (runtimeSkybox != null)
             {
@@ -160,6 +165,7 @@ namespace Voyage.Lighting
             Vector3 sunDirection = CalculateSunDirection(currentTime);
             float height = sunDirection.y;
             float day = EvaluateDaylight(height);
+            Shader.SetGlobalFloat(NightBlendId, 1f - day);
             float sunset = Mathf.Clamp01(1f - ClockDistance(currentTime, sunsetTime) / 1.8f);
             float sunrise = Mathf.Clamp01(1f - ClockDistance(currentTime, sunriseTime) / 1.5f);
             float horizonGlow = Mathf.Max(sunrise, sunset);
@@ -174,6 +180,13 @@ namespace Voyage.Lighting
             float moonValue = moonIntensity * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, .18f, moonDirection.y));
             float ambient = Mathf.Lerp(nightAmbientIntensity, dayAmbientIntensity, day);
             float reflection = Mathf.Lerp(nightReflectionIntensity, dayReflectionIntensity, day);
+            var look = VoyageLookController.Instance;
+            if (look != null)
+            {
+                sunValue *= look.Current.key;
+                moonValue *= look.Current.key;
+                reflection *= look.Current.reflection;
+            }
             if (sun != null) { sun.transform.rotation = Quaternion.LookRotation(-sunDirection, Vector3.up); sun.intensity = sunValue; sun.color = Color.Lerp(daySunColor, sunsetSunColor, horizonGlow); sun.enabled = sunValue > .001f; RenderSettings.sun = sun; }
             if (moon != null) { moon.transform.rotation = Quaternion.LookRotation(-moonDirection, Vector3.up); moon.intensity = moonValue; moon.color = moonColor; moon.enabled = moonValue > .001f; }
             RenderSettings.sun = height > 0f ? sun : moon;
@@ -186,6 +199,34 @@ namespace Voyage.Lighting
             // light is shadowed, even though the material itself is valid.
             RenderSettings.ambientGroundColor = Color.Lerp(
                 new Color(.075f, .055f, .025f), new Color(.28f, .27f, .25f), day);
+            if (look != null)
+            {
+                // Night skylight must retain readable diffuse bounce in Lit materials.
+                // This is an authored environment, shared by terrain and characters,
+                // rather than a brightness floor added inside individual shaders.
+                RenderSettings.ambientSkyColor = Color.Lerp(new Color(.20f,.24f,.30f),new Color(.30f,.34f,.38f),day);
+                RenderSettings.ambientEquatorColor = Color.Lerp(new Color(.17f,.19f,.23f),new Color(.25f,.28f,.30f),day);
+                RenderSettings.ambientGroundColor = Color.Lerp(new Color(.13f,.12f,.105f),new Color(.16f,.17f,.15f),day);
+                // Trilight uses the authored colors directly: scaling only
+                // ambientIntensity does not control all custom shader paths.
+                Color tint = Color.Lerp(Color.white, look.Current.shadow, .22f) * look.Current.ambient;
+                RenderSettings.ambientSkyColor *= tint;
+                RenderSettings.ambientEquatorColor *= tint;
+                RenderSettings.ambientGroundColor *= tint;
+                // Explicitly refresh the fallback probe for runtime-created scenes:
+                // no baked lighting data or asynchronous environment bake is required.
+                var probe = new SphericalHarmonicsL2();
+                probe.AddAmbientLight(RenderSettings.ambientEquatorColor.linear);
+                probe.AddDirectionalLight(Vector3.up,RenderSettings.ambientSkyColor.linear,.5f);
+                probe.AddDirectionalLight(Vector3.down,RenderSettings.ambientGroundColor.linear,.5f);
+                RenderSettings.ambientProbe=probe;
+                if (sun != null)
+                {
+                    sun.color = Color.Lerp(new Color(.96f,.96f,.91f),sunsetSunColor,horizonGlow)*look.Current.lightTint;
+                    sun.shadowStrength=Mathf.Max(sunShadowStrength,.9f);
+                }
+                if (moon != null) moon.color *= look.Current.lightTint;
+            }
             RenderSettings.ambientIntensity = ambient;
             RenderSettings.reflectionIntensity = reflection;
             ApplySky(day, horizonGlow, sunDirection);
@@ -201,6 +242,7 @@ namespace Voyage.Lighting
             // follows the independent day/night environment smoothly instead.
             Color nightGrass = new Color(.46f, .54f, .72f, 1f);
             Color dayGrass = new Color(1f, .94f, .80f, 1f);
+            if(VoyageLookController.Instance!=null) dayGrass=new Color(.94f,.97f,1f);
             Shader.SetGlobalColor(GrassEnvironmentColorId, Color.Lerp(nightGrass, dayGrass, day));
             Shader.SetGlobalFloat(GrassEnvironmentLightId, 1f);
         }
@@ -276,6 +318,8 @@ namespace Voyage.Lighting
         {
             if (runtimeSkybox == null) return;
             Color skyColor = Color.Lerp(nightSkyColor, daySkyColor, day);
+            if(VoyageLookController.Instance!=null)
+                skyColor=Color.Lerp(nightSkyColor,new Color(.23f,.29f,.33f),day);
             // Sunset warms the horizon; the upper sky keeps a cool twilight
             // gradient instead of turning the entire dome orange.
             skyColor = Color.Lerp(skyColor, new Color(.13f, .18f, .30f), sunset * .75f);
@@ -283,6 +327,8 @@ namespace Voyage.Lighting
             groundColor = Color.Lerp(groundColor, new Color(.48f, .22f, .13f), sunset * .35f);
             if (runtimeSkybox.HasProperty("_SkyTint")) runtimeSkybox.SetColor("_SkyTint", skyColor);
             if (runtimeSkybox.HasProperty("_HorizonTint")) runtimeSkybox.SetColor("_HorizonTint", Color.Lerp(Color.Lerp(nightSkyColor, new Color(.24f,.42f,.62f),day),horizonSkyColor,sunset*.65f));
+            if(VoyageLookController.Instance!=null && runtimeSkybox.HasProperty("_HorizonTint"))
+                runtimeSkybox.SetColor("_HorizonTint",Color.Lerp(Color.Lerp(nightSkyColor,new Color(.40f,.45f,.46f),day),new Color(.60f,.39f,.29f),sunset*.5f));
             if (runtimeSkybox.HasProperty("_SunColor")) runtimeSkybox.SetColor("_SunColor",Color.Lerp(new Color(1f,.96f,.82f),new Color(1f,.36f,.16f),sunset));
             if (runtimeSkybox.HasProperty("_GroundColor")) runtimeSkybox.SetColor("_GroundColor", groundColor);
             if (runtimeSkybox.HasProperty("_Exposure")) runtimeSkybox.SetFloat("_Exposure", Mathf.Lerp(.08f, -.25f, day) + sunset * .08f);

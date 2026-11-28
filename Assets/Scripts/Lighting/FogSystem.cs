@@ -95,12 +95,13 @@ namespace Voyage.Lighting
             float horizonWeight = Mathf.Max(sunrise, sunset) * horizonIntensity * contribution;
 
             CurrentColor = Color.Lerp(baseColor, horizon, horizonWeight);
+            if (VoyageLookController.Instance != null) CurrentColor *= VoyageLookController.Instance.Current.fogTint;
             float authoredStart = Mathf.Lerp(nightStart, dayStart, daylight);
             float authoredEnd = Mathf.Lerp(nightEnd, dayEnd, daylight);
             // Keep the nearby driving view clear and spread mountain haze over
             // a much longer distance so silhouettes remain readable.
             authoredStart = Mathf.Max(authoredStart, 1200f);
-            authoredEnd = Mathf.Max(authoredEnd, 20000f);
+            authoredEnd = Mathf.Max(authoredEnd, 7500f);
             CurrentStartDistance = Mathf.Lerp(authoredEnd, authoredStart, contribution);
             CurrentEndDistance = Mathf.Lerp(100000f, authoredEnd, contribution);
             bool fogActive = enableFog && contribution > .001f;

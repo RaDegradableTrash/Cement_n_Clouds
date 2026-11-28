@@ -345,7 +345,40 @@ public static class PrefabBootstrap
             }
             string safeName = SanitizeAssetName(root.name);
             string path = "Assets/Resources/Prefabs/Scene_" + safeName + ".prefab";
-            if (!File.Exists(path)) PrefabUtility.SaveAsPrefabAssetAndConnect(root, path, InteractionMode.AutomatedAction);
+            if (!File.Exists(path))
+            {
+                PersistMaterials(root);
+                PrefabUtility.SaveAsPrefabAssetAndConnect(root, path, InteractionMode.AutomatedAction);
+            }
+        }
+    }
+
+    static void PersistMaterials(GameObject root)
+    {
+        const string folder = "Assets/Resources/Prefabs/Materials";
+        var saved = new Dictionary<Material, Material>();
+        foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+        {
+            var materials = renderer.sharedMaterials;
+            bool changed = false;
+            for (int i = 0; i < materials.Length; i++)
+            {
+                var source = materials[i];
+                if (source == null || EditorUtility.IsPersistent(source)) continue;
+                if (!saved.TryGetValue(source, out var persistent))
+                {
+                    if (!AssetDatabase.IsValidFolder(folder))
+                        AssetDatabase.CreateFolder("Assets/Resources/Prefabs", "Materials");
+                    persistent = new Material(source) { name = source.name, hideFlags = HideFlags.None };
+                    string path = AssetDatabase.GenerateUniqueAssetPath(folder + "/" +
+                        SanitizeAssetName(root.name + "_" + source.name) + ".mat");
+                    AssetDatabase.CreateAsset(persistent, path);
+                    saved.Add(source, persistent);
+                }
+                materials[i] = persistent;
+                changed = true;
+            }
+            if (changed) renderer.sharedMaterials = materials;
         }
     }
 

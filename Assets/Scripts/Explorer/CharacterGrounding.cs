@@ -120,7 +120,13 @@ namespace Voyage.Exploration
 
         public void ResetContacts()
         {
-            stepping = -1; initializedPosition = false;
+            initializedPosition = false;
+            ClearSupport();
+        }
+
+        void ClearSupport()
+        {
+            stepping = -1;
             pelvisOffset = landingCompression = landingStagger = 0; previousVelocity = bodyLean = supportShift = Vector3.zero; wasGrounded = false;
             if (animator != null) visualRotation = animator.transform.rotation;
             foreach (var l in legs) { l.planted = l.valid = l.waitForSwing = false; l.blend = 0; l.platform = null; l.releaseTime = 0; l.sampledForward = false; l.contactTime = l.softReach = l.softReachVelocity = 0; l.targetInitialized = false; l.targetVelocity = Vector3.zero; }
@@ -138,6 +144,15 @@ namespace Voyage.Exploration
             Vector3 velocity = teleported ? Vector3.zero : Vector3.ProjectOnPlane(rootDelta / delta, Vector3.up);
             previousRoot = transform.position; initializedPosition = true;
             float speed = velocity.magnitude;
+            // Let the player's walk and run clips drive the entire stride,
+            // including toe-off on the first frame after standing still.
+            if (player != null && grounded && speed > .01f)
+            {
+                ClearSupport();
+                wasGrounded = true;
+                lastVerticalSpeed = verticalSpeed;
+                return;
+            }
             travelDirection = speed > .01f ? velocity / speed : Heading * Vector3.forward;
             for (int i = 0; i < corrected.Length; i++)
             { positions[i] = corrected[i].localPosition; rotations[i] = corrected[i].localRotation; }
